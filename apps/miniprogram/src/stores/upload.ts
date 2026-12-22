@@ -1,7 +1,9 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { localDateStr } from '@/utils/datetime'
-import { calibrationRows, type MeasurementSlice } from '@/utils/measurement'
+import { calibrationRows, localDateTimeOf, measurementDate, type MeasurementSlice } from '@/utils/measurement'
+import type { TripAssignment } from '@/utils/trip_inference'
+import { DATA_VERSION } from '@/config'
+import { segmentDurationStatus, type SegmentDurationStatus } from '@/utils/measurement_quality'
 
 export interface TimeSegment {
   from: string
@@ -22,6 +24,9 @@ export interface Measurement {
   date: string
   segments: TimeSegment[]
   created_at: number
+  boarding_at?: string
+  data_version?: string
+  trip?: TripAssignment
 }
 
 const STORAGE_KEY = 'measurement_history_v1'
@@ -79,6 +84,11 @@ export const useUploadStore = defineStore('upload', () => {
 
   /** 当前计时的起点站序（从 1 起），与站名一起记录，避免同名站错位 */
   const currentFromSeq = ref(0)
+  const tripAssignment = ref<TripAssignment | null>(null)
+
+  function setTripAssignment(value: TripAssignment | null) {
+    tripAssignment.value = value
+  }
 
   function saveNickname(name: string) {
     nickname.value = name
@@ -90,15 +100,18 @@ export const useUploadStore = defineStore('upload', () => {
     segmentSeconds.value = []
     boardIdx.value = stopSeq > 0 ? stopSeq - 1 : -1
     recordingRoute.value = route
+    tripAssignment.value = null
     currentFromStop.value = stopName
     currentFromSeq.value = stopSeq
     boardingTime.value = Date.now()
     startTime.value = boardingTime.value
   }
 
-  function recordSegment(toStop: string, toSeq = 0) {
-    if (!startTime.value || !timingActive.value) return
+  function recordSegment(toStop: string, toSeq = 0): SegmentDurationStatus | null {
+    if (!startTime.value || !timingActive.value) return null
     const elapsed = Math.round((Date.now() - startTime.value) / 1000)
+    const status = segmentDurationStatus(elapsed)
+    if (status === 'invalid') return status
     recordedSegments.value.push({
       from: currentFromStop.value, to: toStop, seconds: elapsed,
       fromSeq: currentFromSeq.value, toSeq,
@@ -107,6 +120,7 @@ export const useUploadStore = defineStore('upload', () => {
     currentFromStop.value = toStop
     currentFromSeq.value = toSeq
     startTime.value = Date.now()
+    return status
   }
 
   function undoLastSegment() {
@@ -129,6 +143,7 @@ export const useUploadStore = defineStore('upload', () => {
     currentFromSeq.value = 0
     boardIdx.value = -1
     recordingRoute.value = ''
+    tripAssignment.value = null
   }
 
   /** 保存到本机；返回是否成功 */
@@ -142,9 +157,12 @@ export const useUploadStore = defineStore('upload', () => {
         routeKey,
         shift,
         depart_time: departTime,
-        date: localDateStr(),
+        date: measurementDate(boardingTime.value),
         segments: [...recordedSegments.value],
         created_at: Date.now(),
+        boarding_at: localDateTimeOf(boardingTime.value),
+        data_version: DATA_VERSION,
+        trip: tripAssignment.value ? { ...tripAssignment.value } : undefined,
       }
       writeAll([record, ...readAll()])
       resetRecording()
@@ -202,6 +220,7 @@ export const useUploadStore = defineStore('upload', () => {
     uploading, history, loadingHistory,
     startTime, boardingTime, recordedSegments, currentFromStop, currentFromSeq, segmentSeconds,
     boardIdx, recordingRoute, timingActive,
+    tripAssignment, setTripAssignment,
     startRecordingAt, recordSegment, undoLastSegment, resetRecording,
     submit, loadHistory, deleteRecord,
     buildCalibrationText, copyCalibrationText,

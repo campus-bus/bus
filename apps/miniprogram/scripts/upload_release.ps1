@@ -7,7 +7,7 @@
   apps/miniprogram/project.config.json 的 miniprogramRoot 指向 dist/dev/mp-weixin，
   那是给开发者工具日常调试用的（未压缩、带 sourcemap）。
   直接点「上传」会把 dev 包传上去，所以这里改为：
-    1. npm run build:mp-weixin 生成 dist/build/mp-weixin（压缩后的正式包）
+    1. npm run release:check 生成 dist/build/mp-weixin（压缩后的正式包）
     2. 用微信开发者工具 CLI 上传这个目录
   好处是不用改 project.config.json，日常 dev 热更新和发布互不干扰。
 
@@ -48,7 +48,7 @@ if (-not $Desc) { $Desc = '环线坐车小程序 ' + $Version }
 
 # 1. 构建正式包
 Write-Host '[1/3] 构建正式包 ...' -ForegroundColor Cyan
-npm run build:mp-weixin
+npm run release:check
 if ($LASTEXITCODE -ne 0) { throw "构建失败（exit=$LASTEXITCODE）" }
 
 $build = Join-Path $root 'dist\build\mp-weixin'

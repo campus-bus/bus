@@ -1,11 +1,30 @@
 {
   "name": "campus-bus-miniprogram",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "scripts": {
     "dev:mp-weixin": "uni -p mp-weixin",
     "build:mp-weixin": "uni build -p mp-weixin",
     "release:upload": "powershell -ExecutionPolicy Bypass -File scripts/upload_release.ps1",
-    "type-check": "vue-tsc --noEmit"
+    "type-check": "vue-tsc --noEmit",
+    "release:check": "npm run type-check && npm test && npm run build:mp-weixin && node scripts/check_release.cjs",
+    "data:geo": "node scripts/regenerate_from_txt.js",
+    "data:predictions": "node scripts/regenerate_predictions.js",
+    "data:sync": "node scripts/sync_miniprogram_data.js",
+    "test": "npm run test:standalone && npm run test:scenarios && npm run test:core && npm run test:geo-state && npm run test:coord && npm run test:data-consistency && npm run test:report && npm run test:calibration",
+    "test:standalone": "node scripts/test_standalone.cjs",
+    "test:scenarios": "node scripts/test_scenarios.cjs",
+    "test:core": "node scripts/test_core_logic.mjs",
+    "test:geo-state": "node scripts/test_geo_state.mjs",
+    "test:coord": "node scripts/check_coord.js",
+    "test:data-consistency": "node scripts/test_data_consistency.cjs",
+    "test:report": "node scripts/test_report_fixes.mjs",
+    "test:calibration": "node scripts/test_calibration_model.mjs && node scripts/test_calibration_analysis.cjs",
+    "probe": "node scripts/mp_probe.cjs",
+    "review:pack": "node scripts/pack_miniprogram.cjs",
+    "review:markdown": "node scripts/bundle_for_review.cjs",
+    "test:review": "node scripts/test_review_deliverables.cjs",
+    "test:native": "node scripts/acceptance_flow.cjs",
+    "test:native:record": "node scripts/record_acceptance.cjs"
   },
   "dependencies": {
     "@dcloudio/uni-app": "3.0.0-5020420260813003",
@@ -36,6 +55,7 @@
     "@dcloudio/vite-plugin-uni": "3.0.0-5020420260813003",
     "@vue/runtime-core": "^3.4.21",
     "@vue/tsconfig": "^0.1.3",
+    "miniprogram-automator": "^0.13.0",
     "typescript": "^4.9.4",
     "vite": "5.2.8",
     "vue-tsc": "^1.0.24"

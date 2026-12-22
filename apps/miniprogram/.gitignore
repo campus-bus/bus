@@ -11,9 +11,15 @@ node_modules
 .DS_Store
 dist
 *.local
+.env
+.env.*
+.probe
+.standalone-check
+review
 
 # Editor directories and files
 .idea
+.vscode
 *.suo
 *.ntvs*
 *.njsproj

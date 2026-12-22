@@ -50,6 +50,12 @@ export interface RouteStop {
   distanceKm: number
   finalSegmentSeconds: number
   cumulativeSeconds: number
+  timeSegmentSeconds?: Record<string, {
+    seconds: number
+    sampleCount?: number
+    confidence?: string
+    source?: string
+  }>
   isDepartureStop: boolean
   isReturnStop: boolean
 }
@@ -91,6 +97,10 @@ export interface ArrivalPrediction {
   cumulativeSeconds: number
   arrivalMinutes: number
   arrivalTime: string
+  segmentSeconds?: number
+  timeBand?: string
+  estimateSource?: 'route' | 'time_band' | 'trip'
+  estimateConfidence?: string
   isDepartureStop: boolean
   isReturnStop: boolean
   driver: string

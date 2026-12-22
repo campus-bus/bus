@@ -119,7 +119,8 @@ export function computeActiveBusPositions(
   stations: Station[],
   routePaths: Record<string, RoutePath>,
   routeStops?: Record<string, Array<{ name: string; lng: number; lat: number }>>,
-  currentDate?: Date
+  currentDate?: Date,
+  getPredictions?: (departureId: string) => Array<{ cumulativeSeconds: number }>
 ): BusPosition[] {
   const date = currentDate ?? getNow()
   const secondsSinceMidnight = getSecondsSinceMidnight(date)
@@ -138,12 +139,19 @@ export function computeActiveBusPositions(
     const path = routePaths[dep.routeKey]
     if (!path || path.length < 2) continue
 
+    const tripPredictions = getPredictions?.(dep.recordId) || []
+    const useTripTimes = tripPredictions.length === pattern.stops.length
+    const totalSeconds = useTripTimes ? tripPredictions[tripPredictions.length - 1].cumulativeSeconds : pattern.totalSeconds
+    const cumulativeAt = (index: number) => useTripTimes
+      ? tripPredictions[index].cumulativeSeconds
+      : pattern.stops[index].cumulativeSeconds
+
     let elapsedSeconds = secondsSinceMidnight - dep.departureMinutes * 60
     // 处理跨日
     if (elapsedSeconds < -lookbackSeconds) elapsedSeconds += 86400
 
     if (elapsedSeconds < 0) continue // 尚未发车
-    if (elapsedSeconds > pattern.totalSeconds + 300) continue // 已到终点
+    if (elapsedSeconds > totalSeconds + 300) continue // 已到终点
 
     // 该路线的站点坐标序列（routeStops 与 pattern.stops 同序同构）
     // 注意：同名站在去/回程可能有不同坐标（如接驳环线 激光所/网球场/军体活动中心东），
@@ -178,9 +186,10 @@ export function computeActiveBusPositions(
     for (let i = 1; i < pattern.stops.length; i++) {
       const prev = pattern.stops[i - 1]
       const curr = pattern.stops[i]
-      if (elapsedSeconds < curr.cumulativeSeconds) {
-        const segmentStart = prev.cumulativeSeconds
-        const segmentDuration = curr.cumulativeSeconds - prev.cumulativeSeconds
+      const segmentEnd = cumulativeAt(i)
+      if (elapsedSeconds < segmentEnd) {
+        const segmentStart = cumulativeAt(i - 1)
+        const segmentDuration = segmentEnd - segmentStart
         const timeFraction = segmentDuration > 0
           ? (elapsedSeconds - segmentStart) / segmentDuration
           : 0

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
-import { onShow, onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app'
+import { ref, computed, watch, onUnmounted } from 'vue'
+import { onShow, onHide, onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app'
 import { useScheduleStore } from '@/stores/schedule'
 import { usePreferenceStore } from '@/stores/preference'
 import { getDateType, localDateStr, parseDateStr, getSecondsSinceMidnight } from '@/utils/datetime'
@@ -8,7 +8,7 @@ import { getDateLabel } from '@/utils/holidays'
 import { getNow } from '@/utils/time'
 import { toGroup, groupMembers, findBestRide } from '@/utils/station_group'
 import { routeColorOf, routeLabelOf } from '@/constants/routes'
-import { isCatchable } from '@/utils/plan_window'
+import { isCatchable, filterCatchableResults } from '@/utils/plan_window'
 import { SHARE_TITLE, SHARE_PATH } from '@/utils/share'
 import BusStopTimeline from '@/components/BusStopTimeline.vue'
 import type { Departure, RouteName, DateType } from '@/types'
@@ -140,13 +140,26 @@ function togglePlanExpand(id: string) { planExpandedId.value = planExpandedId.va
 const todayTick = ref(0)
 const todayStr = computed(() => { void todayTick.value; return localDateStr() })
 const isPlanToday = computed(() => planDate.value === todayStr.value)
+const nowSeconds = computed(() => { void todayTick.value; return getSecondsSinceMidnight(getNow()) })
+const visiblePlanResults = computed(() => filterCatchableResults(planResults.value, isPlanToday.value, nowSeconds.value))
+
+let clockTimer: ReturnType<typeof setInterval> | null = null
+function startClock() {
+  if (!clockTimer) clockTimer = setInterval(() => { todayTick.value++ }, 30000)
+}
+function stopClock() {
+  if (clockTimer) { clearInterval(clockTimer); clockTimer = null }
+}
 
 onShow(() => {
   todayTick.value++
+  startClock()
   // 页面常驻：跨零点后把「没被用户手动改过」的默认值同步到新的一天
   if (!userPickedDate.value) planDate.value = localDateStr()
   if (!userPickedDateType.value) selectedDateType.value = getDateType(getNow())
 })
+onHide(stopClock)
+onUnmounted(stopClock)
 
 const departures = computed(() => scheduleStore.getDepartures(selectedDateType.value, selectedRoute.value))
 const timeSorted = computed(() => [...departures.value].sort((a, b) => a.departureMinutes - b.departureMinutes))
@@ -232,9 +245,9 @@ function pickPlanDate(v: string) {
       </view>
       <view class="search-btn" @tap="doSearch">查询可乘线路</view>
 
-      <view v-if="planResults.length > 0" class="results">
-        <view class="result-title">找到 {{ planResults.length }} 趟车次（按到达时间从晚到早排列）</view>
-        <view v-for="(r, i) in (planShowAll ? planResults : planResults.slice(0, 10))" :key="i" class="plan-card" :class="{ expanded: planExpandedId === r.departure.recordId }">
+      <view v-if="visiblePlanResults.length > 0" class="results">
+        <view class="result-title">找到 {{ visiblePlanResults.length }} 趟车次（按到达时间从晚到早排列）</view>
+        <view v-for="(r, i) in (planShowAll ? visiblePlanResults : visiblePlanResults.slice(0, 10))" :key="i" class="plan-card" :class="{ expanded: planExpandedId === r.departure.recordId }">
           <view class="plan-head" @tap="togglePlanExpand(r.departure.recordId)">
             <view class="route-badge" :style="{ background: routeColorOf(r.departure.routeKey) }">{{ routeLabelOf(r.departure) }}</view>
             <text class="plan-shift">{{ r.departure.shiftName }}</text>
@@ -262,8 +275,8 @@ function pickPlanDate(v: string) {
             :show-map-btn="false"
           />
         </view>
-        <view v-if="planResults.length > 10 && !planShowAll" class="show-more" @tap="planShowAll = true">
-          展开查看更早到达的 {{ planResults.length - 10 }} 趟车次 ▼
+        <view v-if="visiblePlanResults.length > 10 && !planShowAll" class="show-more" @tap="planShowAll = true">
+          展开查看更早到达的 {{ visiblePlanResults.length - 10 }} 趟车次 ▼
         </view>
       </view>
       <view v-else-if="searched" class="empty">该时段无可乘线路</view>

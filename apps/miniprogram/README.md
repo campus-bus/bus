@@ -1,91 +1,160 @@
-# apps/miniprogram — 环线坐车微信小程序
+# 环线坐车微信小程序
 
-基于 **uni-app（Vue 3 + TypeScript + Vite）** 的微信小程序版，与 H5 版（`src/`）共享数据与业务逻辑。
+校园环线班车的发车时刻查询、到站预测、行程规划和线路可视化应用。当前版本 **v1.0.4**，技术栈为 **uni-app + Vue 3 + TypeScript + Vite + Pinia**。
 
-**2026-10-19 起不再使用微信云开发**：时刻表数据打包进小程序、节假日内置、天气直连腾讯位置服务（可选）、乘车记录只存本机。因此**无需购买云开发套餐**，也没有任何必须的服务器成本。
+本目录是完整、独立的小程序工程。安装依赖、数据维护、测试、微信开发者工具调试、正式构建、上传和审查打包均可在本目录完成，不依赖上级目录的源码、数据或脚本。
 
-## 与 H5 版的关系
+## 当前功能
 
-| 层 | 复用方式 |
-|---|---|
-| 数据 | `scripts/sync_miniprogram_data.js` 从 `public/data/` 压缩同步到 `src/data/`（import 加载），**同步时把经纬度从 WGS-84 转成 GCJ-02**；两份数据坐标系不同，见下 |
-| 业务逻辑 | `src/utils/`（station_group/ride_rank/stop_seq/countdown/geo/bus_position 等）**为权威版本**，与 H5 的 `src/utils/` 不再要求字节一致（2026-10-22 起）；两端**业务语义**必须一致——同名站取最优上下车组合、环线首尾同站过滤、5 分钟保留窗口、日期类型判定 |
-| UI | 全部重写（Vant → 原生组件 + rpx），页面一一对应 |
+- 首页：定位门禁、200 米内最多三个附近站、目的地搜索、多起点乘车推荐、即将发车、秒级倒计时和车次时间线。
+- 行程：按日期、出发站、目的站和到达期限规划；总时刻表支持按时间或班次查看。
+- 地图：腾讯 `<map>`、路线与站点开关、车辆位置推算、站点到站面板、用户定位、全图回中、卫星/标准图层。
+- 关于：数据与隐私说明、反馈入口、维护者入口。
+- 维护者记录：秒级上车时间、按路线与站序推断班次、原生选择器人工更正、显式未匹配、本机计时、撤销、历史和校准文本复制；当天无排班时明确提示而非弹出空列表。每段导出唯一样本ID，导入去重并校验当前版本站序；旧记录无实际上车时刻时明确标为未知，不使用提交时刻冒充；普通用户无记录入口。
 
-## 坐标系（重要）
+当前数据为 169 趟发车、2607 条到站预测、18 个物理站点。HX1_NORMAL、HX1_DINING、JB1_NORMAL、JB2_NORMAL 的全程参数分别为 854、1009、981、978 秒。所有车辆位置与到站时间均为时刻表推算，不是车载 GPS 实时上报。
 
-| 位置 | 坐标系 | 说明 |
-|---|---|---|
-| `public/data/*.json`（H5 用） | **WGS-84** | 与 ESRI 卫星底图、浏览器 GPS 一致 |
-| `apps/miniprogram/src/data/*.json` | **GCJ-02** | 同步脚本转换后产出，与腾讯 `<map>`、微信定位、腾讯 LBS 一致 |
-| 小程序运行期（store/渲染/请求） | **GCJ-02** | **不做任何坐标转换** |
+## 工程结构
 
-因此**不要手改 `src/data/*.json`**，也不要把 `public/data` 的坐标直接粘进小程序；
-加站点请改 `data/geo/*.txt` 或 `public/data`，然后重跑同步脚本。
-
-## 技术架构
-
-- **地图**：腾讯 `<map>` 组件（免费不限量），站点/路线/公交用 markers+polyline，用户位置用原生 `show-location`；坐标已在数据同步阶段转为 GCJ-02，渲染时无需转换
-- **数据加载**：`stores/schedule.ts` 直接 import 打包 JSON（无网络请求，启动即读；lazyCodeLoading 按需注入）
-- **节假日**：`utils/holidays.ts` 内置当年法定节假日与调休安排，**不请求网络**；每年 11 月补齐次年数据后发版
-- **天气**：`composables/useWeather.ts` 调腾讯位置服务 `apis.map.qq.com`（个人开发者 1 万次/天免费），本地缓存 60 分钟；**未配置 Key 时不展示天气**，其余功能不受影响
-- **乘车记录**：`stores/upload.ts` 仅写本机 storage（最多 200 条），入口在「关于 → 维护者工具」，普通用户不可见；支持复制校准文本
-- **访客统计**：使用微信官方「We 分析」内置报表（免费、零代码），无需自建上报
-
-## 本地开发
-
-```bash
-cd apps/miniprogram
-npm install          # 首次（建议 --registry=https://registry.npmmirror.com）
-npm run dev:mp-weixin # watch 编译到 dist/dev/mp-weixin（保持运行）
-node ../../scripts/sync_miniprogram_data.js  # 数据变更后同步（在主项目根目录跑）
+```text
+apps/miniprogram/
+├── src/
+│   ├── pages/            # index / schedule / map / about / record
+│   ├── components/       # 车次卡片与站点时间线
+│   ├── stores/           # 数据、定位、偏好、地图焦点、维护者记录
+│   ├── utils/            # 权威业务纯函数
+│   ├── composables/      # 定位状态机、定位与天气
+│   ├── data/             # 同步生成的 GCJ-02 运行数据，勿手改
+│   └── static/           # 公交、站点、tabBar 和 UI 图标
+├── data/
+│   ├── source/           # 当前权威 WGS-84 JSON、默认参数与班次覆盖
+│   ├── calibration/      # 原始实测、历史输入、实施前快照与可复现报告
+│   └── geo/              # 当前活跃 WGS-84 坐标文本
+├── scripts/              # 数据、测试、探针、图标、审查和上传工具
+├── docs/                 # 当前文档、变更记录和历史审查记录
+├── release/history/      # 已上传版本的实际产物归档
+├── project.config.json   # 开发者工具开发产物配置
+└── package.json          # 独立依赖与全部命令
 ```
 
-然后用**微信开发者工具**导入本目录（`apps/miniprogram`，含 `project.config.json`），AppID 填你的小程序 AppID 即可预览/真机调试。
+## 安装
+
+在本目录执行：
+
+```bash
+npm ci --registry=https://registry.npmmirror.com --legacy-peer-deps
+```
+
+Node.js 使用 24，以支持核心测试直接导入 TypeScript 纯模块。不要升级 uni-app 或 Pinia 主线版本来消除旧依赖警告；当前 Pinia 为 2.1.7。
+
+## 微信开发者工具
+
+1. 用微信开发者工具导入 `apps/miniprogram/`，保留工程内 AppID。
+2. 在本目录运行：
+
+   ```bash
+   npm run dev:mp-weixin
+   ```
+
+3. 开发产物位于 `dist/dev/mp-weixin/`，`project.config.json` 的 `miniprogramRoot` 已指向该目录。
+4. 只运行一个 dev watcher。启动时开发者工具可能短暂提示缺少 `app.json`；等待 `DONE Build complete` 后重新编译。
+5. 页面源码变更后确认开发产物时间戳已更新，避免复测旧包。
+
+三个 tab 为首页、行程、地图；关于与维护者记录是非 tab 页面。
+
+## 数据维护
+
+- `data/source/` 与 `data/geo/` 使用 WGS-84。
+- `src/data/` 使用 GCJ-02，转换只发生在同步阶段。
+- 路线或坐标变化：`npm run data:geo`。
+- 发车或站间秒数变化：`npm run data:predictions`。
+- 源数据变化后：`npm run data:sync && npm test`。
+
+详见 `docs/DATA_MAINTENANCE.md`。实测输入、实施前快照和逐段报告位于 `data/calibration/`；分析器支持新版秒级导出回读，`--apply` 后才应用参数。具体班次覆盖 > 达标时段覆盖 > 路线默认值；当前有时段覆盖 0 项、具体班次经验覆盖 1 项（S0128）。历史 Excel 和 H5 数据位于冻结资源库，不是当前数据源。
+
+## 类型、测试与构建
+
+```bash
+npm run type-check
+npm test
+npm run build:mp-weixin
+```
+
+`npm test` 依次运行：
+
+1. 独立工程依赖与原生验收防误判守卫；
+2. 真实数据场景回归；
+3. 直接导入当前源码的核心逻辑回归；
+4. 持续定位异步状态机回归；
+5. 坐标锚点、374 个坐标和双重转换校验；
+6. 运行数据一致性与覆盖优先级；
+7. 外部建议修复回归；
+8. 校准模型、班次推断、样本统计与报告基线。
+
+生产包输出到 `dist/build/mp-weixin/`。发布前还应检查定位权限声明、分享钩子、主包体积和关键页面流程。
+
+## 调试探针
+
+先开启微信开发者工具自动化端口，再执行：
+
+```bash
+npm run probe -- page
+npm run probe -- setting
+npm run probe -- location
+npm run probe -- weather
+npm run probe -- storage
+npm run probe -- privacy
+npm run probe -- text --selector '.stop-chip,.top-tab,.route-tab'
+npm run test:native
+```
+
+`test:native` 需要先登录开发者工具并建立 9420 自动化端口，覆盖首页、行程、地图控件和关于页，结束时恢复验收前的本地存储。自定义组件内部按钮和原生地图点站可结合真实窗口点击验收，不依赖 SDK 合成原生事件。
+
+记录页的原生班次选择器与确认弹窗需要单独验收：正常解锁维护者入口，选择接驳2路并上车，通过真实 picker 更正班次，计时、返回重进后在确认弹窗中提交。随后执行 `EXPECTED_DEPARTURE_ID=S0158 npm run test:native:record`（Git Bash；其他有效人工班次可省略环境变量）。该脚本只读核验实际落盘字段、样本ID、分析器回读和历史卡片，不合成 picker 事件、不模拟 `showModal`，也不自动删除记录；检查后通过页面“撤销”删除测试数据并恢复维护者状态。无排班记录可使用 `EXPECTED_ROUTE_KEY=HX1_NORMAL EXPECTED_TRIP_SOURCE=unmatched EXPECTED_TO=东门 npm run test:native:record`；存在其他历史时用 `EXPECTED_RECORD_ID` 精确指定本次记录。
+
+探针通过同步启动、storage 写回、Node 轮询和硬超时工作。不要在 `evaluate` 中直接返回 Promise 或 Pinia 响应式对象。持续定位页面测试使用真实 tab 往返，避免同页 `reLaunch` 制造所有权竞态。
+
+## 天气与定位
+
+- 天气是可选功能，使用腾讯位置服务和固定校园坐标，不发送用户位置。
+- 未配置 Key、请求失败或域名未配置时，不展示天气，其余功能继续工作。
+- `manifest.json` 声明 `getLocation`、`startLocationUpdate`、`onLocationChange`，实际可用性还受微信后台权限与真机环境影响。
+- 位置仅在本机使用；离开首页/地图或切后台时停止持续监听。
 
 ## 发布
 
 ```bash
-npm run build:mp-weixin  # 生产构建（压缩）
-# 微信开发者工具 → 上传 → 小程序后台提交审核
+npm run release:check
+npm run release:upload -- -DryRun
 ```
 
-## 一次性配置（按需）
+`release:check` 统一执行类型检查、全部回归、运行数据一致性校验、正式构建、版本/AppID/定位声明/分享钩子/包体积检查。上传脚本也会强制执行这道检查。
 
-### 天气（可选）
+DryRun 只构建并验证正式包，不上传。正式发布时去掉 `-DryRun`，脚本会构建 `dist/build`、检查定位声明，并且只有看到 CLI 的 `√ upload` 才认定成功。
 
-1. https://lbs.qq.com/dev/console/application/mine 注册个人开发者并实名
-2. 创建应用 → 添加 Key → **只勾选「WebServiceAPI」**
-3. 把 Key 填入 `src/config.ts` 的 `TENCENT_LBS_KEY`
-4. 小程序后台 → 开发管理 → 开发设置 → 服务器域名 → request 合法域名，添加 `https://apis.map.qq.com`
-5. 重新编译
+每次实际上传后：
 
-不配置也不会报错，首页只是不显示天气。
+1. 同时更新 `package.json`、`src/manifest.json` 的版本号与 `versionCode`。
+2. 创建并推送 annotated tag。
+3. 将实际上传产物归档到 `release/history/`。
+4. 在 `docs/CHANGELOG.md` 记录数据或行为变化。
 
-### 定位
+v1.0.4 已于 2026-12-22 通过 `release:upload` 上传为微信开发版；提交审核与公开发布由维护者在微信后台操作。
 
-`app.json` 的 `requiredPrivateInfos` 已包含 `getLocation` / `startLocationUpdate` / `onLocationChange`，需在小程序后台对应接口权限审核通过后方可使用。
+## 外部分析交付物
 
-### 访客统计
-
-小程序后台 →「We 分析」→ 基础版（免费）即可查看访问人数、打开次数、留存、页面分析。
-如需自定义事件（如站点点击），在 We 分析「数据管理 → 上报管理」建好事件后，再用 `wx.reportEvent` 上报；本项目默认不埋点。
-
-## 目录说明
-
+```bash
+npm run review:pack
+npm run review:markdown
 ```
-src/
-├── pages/           # index(首页) schedule(行程) map(地图) record(维护者记录) about(关于)
-├── stores/          # schedule(数据) location(定位) upload(记录，本地) preference map_focus
-├── utils/           # 业务逻辑（与 H5 同源）+ dev(维护者开关)
-├── composables/     # useGeolocation(GCJ-02 定位) + watch_machine(定位状态机，纯逻辑可回归)、useWeather(腾讯位置服务)
-├── data/            # sync_miniprogram_data.js 生成（GCJ-02），勿手改
-├── types/           # index(业务类型，与 H5 一致)、wx(微信原生 API 声明)
-├── static/icons/    # 公交图标
-├── static/tabbar/   # tabBar 图标（generate_tabbar_icons.py 生成）
-├── config.ts        # 运行时配置（腾讯位置服务 Key）
-└── pages.json       # 页面与 tabBar 配置
-scripts/             # 小程序专用工具脚本（截图、tabBar 图标生成）
-docs/                # 接口申请材料与截图；docs/archive/ 存放已停用的云函数
-project.config.json  # 开发者工具工程配置（appid 已填）
-```
+
+输出到 `review/`：
+
+- `miniprogram-source.zip`：当前源码、数据、脚本、文档和版本记录的脱敏副本；历史二进制上传归档留在 `release/history/`，不嵌套进外发包。
+- `miniprogram-analysis.md`：项目、业务、数据、源码、历史、验证结果和外部分析任务说明。
+
+输出目录不会打入自身；本机私有配置、依赖、构建产物、口令和密钥会排除或脱敏。
+
+## 版本回溯
+
+当前保留 `v1.0.1`、`v1.0.2`、`v1.0.3`、`v1.0.4` 的实际上传归档。当前 Git 分支、标签和冻结区分别承担源码回溯、版本定位与历史资料查询职责。

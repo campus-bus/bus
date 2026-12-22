@@ -86,7 +86,6 @@ export function createWatchMachine(
 
   /** 真正关掉监听。只做「关」这一件事，要不要关由 sync() 决定 */
   function teardown() {
-    startingWatch = false
     if (!watching) return
     port.detach()
     port.stop()
@@ -110,26 +109,36 @@ export function createWatchMachine(
     const token = ++epoch
     startingWatch = true
     port.start((ok, errMsg) => {
-      if (!ok) {
-        // 过期回调不清 startingWatch：那可能是更新的一次启动的标记
-        if (token === epoch) startingWatch = false
-        onStartFail?.(errMsg || '')
-        return
-      }
       if (token === epoch) {
         startingWatch = false
+        if (!ok) {
+          onStartFail?.(errMsg || '')
+          return
+        }
+        if (!shouldWatch()) {
+          port.stop()
+          return
+        }
         if (watching) return
         watching = true
         port.attach()
         return
       }
-      // 过期回调：期间状态变过。
-      // - 若此刻仍需要监听，说明已有更新的一次启动在途，startingWatch 归它，一律别碰；
-      // - 若此刻已不需要，就把这次偷偷多开起来的监听收掉。
-      if (!shouldWatch()) {
-        startingWatch = false
-        port.stop()
+
+      // 过期请求返回前不发起新请求；成功返回但仍有需求时直接接管，避免重复启动
+      startingWatch = false
+      if (ok) {
+        if (!shouldWatch()) {
+          port.stop()
+          return
+        }
+        if (!watching) {
+          watching = true
+          port.attach()
+        }
+        return
       }
+      if (shouldWatch()) sync()
     })
   }
 
@@ -151,9 +160,11 @@ export function createWatchMachine(
     hasOwner: () => owner !== null,
     setWant(v) {
       want = v
+      sync()
     },
     setDenied(v) {
       denied = v
+      sync()
     },
     isDenied: () => denied,
     isActive: () => watching || startingWatch,

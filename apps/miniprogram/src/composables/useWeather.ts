@@ -20,6 +20,7 @@
  */
 import { ref } from 'vue'
 import { TENCENT_LBS_KEY } from '@/config'
+import { weatherFreshnessAt } from '@/utils/weather_policy'
 
 export interface WeatherInfo {
   icon: string
@@ -64,17 +65,36 @@ const loading = ref(false)
 let lastAttemptAt = 0
 /** 同一进程内切 tab 的最小请求间隔 */
 const RETRY_MS = 10 * 60 * 1000
+let weatherUpdatedAt = 0
+let expiryTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearWeather() {
+  weather.value = null
+  weatherUpdatedAt = 0
+  if (expiryTimer) { clearTimeout(expiryTimer); expiryTimer = null }
+}
+
+function setWeather(info: WeatherInfo, updatedAt: number) {
+  if (weatherFreshnessAt(updatedAt, Date.now()) === 'expired') {
+    clearWeather()
+    return
+  }
+  weather.value = info
+  weatherUpdatedAt = updatedAt
+  if (expiryTimer) clearTimeout(expiryTimer)
+  expiryTimer = setTimeout(clearWeather, Math.max(1, updatedAt + MAX_STALE_MS - Date.now()))
+}
 
 /** 读本地缓存；超过 MAX_STALE_MS 的视为不可用（宁可不显示，也不冒充实时天气） */
-function readCache(): { info: WeatherInfo; fresh: boolean } | null {
+function readCache(): { info: WeatherInfo; fresh: boolean; updatedAt: number } | null {
   try {
     const raw = uni.getStorageSync(CACHE_KEY)
     if (!raw) return null
     const cache = JSON.parse(raw as string)
     if (!cache || !cache.info) return null
-    const age = Date.now() - cache.updatedAt
-    if (!(age >= 0) || age > MAX_STALE_MS) return null
-    return { info: cache.info as WeatherInfo, fresh: age < CACHE_MS }
+    const freshness = weatherFreshnessAt(cache.updatedAt, Date.now())
+    if (freshness === 'expired') return null
+    return { info: cache.info as WeatherInfo, fresh: freshness === 'fresh', updatedAt: cache.updatedAt }
   } catch {
     return null
   }
@@ -127,17 +147,20 @@ export function useWeather() {
 
     const cached = readCache()
     if (cached) {
-      weather.value = cached.info
+      setWeather(cached.info, cached.updatedAt)
       // 缓存仍新鲜且非强制刷新，直接返回
       if (cached.fresh && !force) return
+    } else if (weatherFreshnessAt(weatherUpdatedAt, Date.now()) === 'expired') {
+      clearWeather()
     }
 
     loading.value = true
     try {
       const info = await fetchWeather()
       if (info) {
-        weather.value = info
-        uni.setStorageSync(CACHE_KEY, JSON.stringify({ info, updatedAt: Date.now() }))
+        const updatedAt = Date.now()
+        setWeather(info, updatedAt)
+        uni.setStorageSync(CACHE_KEY, JSON.stringify({ info, updatedAt }))
       }
     } finally {
       loading.value = false
@@ -153,7 +176,8 @@ export function useWeather() {
     if (!TENCENT_LBS_KEY) return
     // 先用本地缓存垫上（同步、零成本），保证首屏或二次进入能立刻显示
     const cached = readCache()
-    if (cached) weather.value = cached.info
+    if (cached) setWeather(cached.info, cached.updatedAt)
+    else if (weatherFreshnessAt(weatherUpdatedAt, Date.now()) === 'expired') clearWeather()
 
     // 网络部分按时间窗口节流，避免切 tab 反复请求
     if (Date.now() - lastAttemptAt < RETRY_MS) return

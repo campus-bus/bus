@@ -164,3 +164,17 @@ export function recommendedPass(passes: PassCandidate[]): number | null {
   }
   return bestIdx
 }
+
+
+export function destinationHighlightSeq(item: {
+  candidateStop?: string
+  isOriginDeparture?: boolean
+  destSeq?: number
+}): number {
+  if (item.isOriginDeparture && !item.candidateStop) return 0
+  return item.destSeq || 0
+}
+
+export function stopEventKey(recordId: string, boardSeq = 0, destSeq = 0): string {
+  return `${recordId}-${boardSeq}-${destSeq}`
+}

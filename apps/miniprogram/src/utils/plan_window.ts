@@ -20,3 +20,12 @@ export function isCatchable(boardMinutes: number, nowSeconds: number, isToday: b
   if (!isToday) return true
   return boardMinutes * 60 > nowSeconds
 }
+
+
+export function filterCatchableResults<T extends { boardMinutes: number }>(
+  items: T[],
+  isToday: boolean,
+  nowSeconds: number,
+): T[] {
+  return items.filter((item) => isCatchable(item.boardMinutes, nowSeconds, isToday))
+}

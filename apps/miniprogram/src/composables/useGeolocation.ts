@@ -17,7 +17,7 @@ import { createWatchMachine } from './watch_machine'
  * 小程序侧全部是 **GCJ-02**——微信定位、腾讯 `<map>`、腾讯 LBS 同源；
  * 站点/路线数据在 `scripts/sync_miniprogram_data.js` 同步时已从 WGS-84 转成 GCJ-02。
  * 因此这里不做任何坐标转换，运行期零转换。
- * H5 侧（另一套代码，共用同一份 public/data）仍全程 WGS-84，两边互不影响。
+ * 历史 H5 已移入冻结区；当前工程只维护小程序的 GCJ-02 数据链。
  *
  * 单例说明：
  * 定位监听是全局资源（首页、地图页都要用），状态和监听器都放在模块级，
@@ -45,6 +45,7 @@ const ready = ref(false)
 const authorized = ref(false)
 /** 是否正在启动单次定位（防止并发重复调用 getLocation） */
 let starting = false
+let authRequestId = 0
 
 /**
  * 处理「微信交给我们的位置」→ 直接入库
@@ -122,7 +123,6 @@ function startWatch(): Promise<void> {
   if (starting) return Promise.resolve()
   // 已明确拒绝的不再重试（否则每次回前台都调用一次失败接口）
   if (watchMachine.isDenied()) return Promise.resolve()
-  watchMachine.setWant(true)
   starting = true
   loading.value = true
   return new Promise<void>((resolve) => {
@@ -133,14 +133,20 @@ function startWatch(): Promise<void> {
         loading.value = false
         starting = false
         authorized.value = true
-        handleWechatLocation(res)
+        const active = watchMachine.hasOwner() && watchMachine.isForeground() && !watchMachine.isDenied()
+        if (active) {
+          handleWechatLocation(res)
+          watchMachine.setWant(true)
+        }
         resolve()
-        // 不直接开监听：交给 syncWatch 统一判断（期间可能已离开页面 / 切后台）
-        syncWatch()
       },
       fail: (err) => {
         loading.value = false
         starting = false
+        if (!watchMachine.hasOwner() || !watchMachine.isForeground()) {
+          resolve()
+          return
+        }
         const msg = err.errMsg || ''
         // 保留原始错误，便于定位"首次点击就失败"这类配置问题
         console.warn('[location] getLocation 失败:', msg)
@@ -223,8 +229,10 @@ async function requestLocation(): Promise<boolean> {
  *   页面加载（onShow/onMounted）一律传 false —— 平台规范禁止进入页面就申请授权。
  */
 function init(autoRequest = false) {
+  const requestId = ++authRequestId
   wx.getSetting({
     success: (res) => {
+      if (requestId !== authRequestId) return
       const auth = res.authSetting['scope.userLocation']
       ready.value = true
       if (auth === true) {
@@ -234,7 +242,7 @@ function init(autoRequest = false) {
         // getSetting 是异步的：这个回调可能在页面已经切走之后才回来。
         // 没有页面持有（owner 为空）时就不要再启动任何定位，
         // 否则会出现「人已离开、定位才刚开始」。
-        if (!watchMachine.hasOwner()) return
+        if (!watchMachine.hasOwner() || !watchMachine.isForeground()) return
         // 已有坐标时只恢复监听，不再重复取单点：切 tab 回来每次都 getLocation
         // 既没必要，也容易撞上调用频率限制
         const store = useLocationStore()
@@ -252,6 +260,7 @@ function init(autoRequest = false) {
       if (autoRequest) requestLocation()
     },
     fail: () => {
+      if (requestId !== authRequestId) return
       // 读取授权状态失败时按"未授权"处理，用户仍可手动点击
       ready.value = true
     },
@@ -279,9 +288,10 @@ function installAppHooks() {
     watchMachine.setForeground(false)
   })
   wx.onAppShow?.(() => {
-    // 只恢复监听，不重新取单点（避免频繁 getLocation）；
-    // 若期间页面已经离开，状态机会判断出不该监听，不会开
+    // 先暂停旧状态触发的自动恢复，再读取真实授权；init 会按页面和前台状态决定是否恢复。
+    watchMachine.setWant(false)
     watchMachine.setForeground(true)
+    init(false)
   })
 }
 

@@ -15,6 +15,10 @@ export const useLocationStore = defineStore('location', () => {
 
   function setPermissionDenied(denied: boolean) {
     permissionDenied.value = denied
+    if (denied) {
+      userLat.value = null
+      userLng.value = null
+    }
   }
 
   return { userLat, userLng, permissionDenied, setUserLocation, setPermissionDenied }

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { ref, computed, watch, onUnmounted } from 'vue'
-import { useUploadStore } from '@/stores/upload'
+import { useUploadStore, type Measurement } from '@/stores/upload'
 import { useScheduleStore } from '@/stores/schedule'
 import { useLocationStore } from '@/stores/location'
 import { findNearestStop } from '@/utils/geo'
 import { findStopIndexes, stopStateOf, nextArrivalsBySeq, recommendedPass, collectStopArrivals } from '@/utils/stop_seq'
 import { getDateType, getSecondsSinceMidnight } from '@/utils/datetime'
 import { getNow } from '@/utils/time'
-import { clockOf, boardingClock } from '@/utils/measurement'
+import { clockOf, boardingDateTime } from '@/utils/measurement'
+import { inferTrip, tripStatusTextOf } from '@/utils/trip_inference'
 import { isDevUnlocked } from '@/utils/dev'
 import { onShow, onLoad, onHide } from '@dcloudio/uni-app'
 
@@ -71,7 +72,10 @@ const nearestRouteStop = computed(() => {
 // 但时刻表是确定的：比较「现在」与各站序的预计到站时间，就知道下一辆到站的车走哪一趟。
 const nowTick = ref(0)
 const secondsNow = computed(() => { void nowTick.value; return getSecondsSinceMidnight(getNow()) })
-const dateType = computed(() => { void nowTick.value; return getDateType(getNow()) })
+const dateType = computed(() => {
+  void nowTick.value
+  return getDateType(timingActive.value ? new Date(uploadStore.boardingTime) : getNow())
+})
 
 let clockTimer: ReturnType<typeof setInterval> | null = null
 function startClock() { if (!clockTimer) clockTimer = setInterval(() => { nowTick.value++ }, 30000) }
@@ -144,6 +148,7 @@ function boardAt(idx: number) {
   if (!stopName || idx >= routeStops.value.length - 1) return
   // 上车站索引与线路一起写进 store，页面重建后才能接着原来的计时
   uploadStore.startRecordingAt(stopName, idx + 1, selectedRoute.value)
+  inferCurrentTrip()
   // 同名站在一圈内出现两次时，站名不足以让用户确认自己选对了哪一趟
   uni.showToast({ title: `已上车：${stopName}（第 ${idx + 1} 站）`, icon: 'none' })
 }
@@ -176,7 +181,9 @@ function tapStop(idx: number) {
     uni.showToast({ title: '请按站点顺序依次记录', icon: 'none' })
     return
   }
-  uploadStore.recordSegment(routeStops.value[idx], idx + 1)
+  const status = uploadStore.recordSegment(routeStops.value[idx], idx + 1)
+  if (status === 'invalid') uni.showToast({ title: '计时无效，请重新计时', icon: 'none' })
+  if (status === 'review') uni.showToast({ title: '该段超过30分钟，校准时需人工复核', icon: 'none' })
 }
 
 function stopState(idx: number): number {
@@ -195,6 +202,72 @@ function getSegmentSeconds(idx: number): string {
   const segIdx = idx - boardIdx.value - 1
   if (segIdx < 0 || segIdx >= uploadStore.segmentSeconds.length) return ''
   return `${uploadStore.segmentSeconds[segIdx]}秒`
+}
+
+const tripOptions = computed(() => scheduleStore.getDepartures(dateType.value)
+  .filter((departure) => departure.routeKey === routeToKey[selectedRoute.value])
+  .slice()
+  .sort((a, b) => a.departureMinutes - b.departureMinutes))
+const tripOptionLabels = computed(() => [
+  '未匹配／不关联班次',
+  ...tripOptions.value.map((departure) =>
+    `${departure.departureTime} · ${departure.recordId}${departure.shiftName ? ` · ${departure.shiftName}` : ''}`),
+])
+const tripPickerIndex = computed(() => {
+  if (uploadStore.tripAssignment?.source === 'unmatched') return 0
+  const index = tripOptions.value.findIndex((departure) => departure.recordId === uploadStore.tripAssignment?.departureId)
+  return index < 0 ? 0 : index + 1
+})
+
+function inferCurrentTrip() {
+  if (!timingActive.value || boardIdx.value < 0) return
+  const routeKey = routeToKey[selectedRoute.value]
+  const match = inferTrip({
+    routeKey,
+    stopSeq: boardIdx.value + 1,
+    boardingAt: uploadStore.boardingTime,
+    dateType: dateType.value,
+    departures: scheduleStore.departures,
+    predictions: scheduleStore.predictions,
+  })
+  uploadStore.setTripAssignment(match || {
+    departureId: '', departureTime: '', routeKey,
+    source: 'unmatched', confidence: 'unmatched',
+  })
+}
+
+function onTripChange(event: { detail: { value: string | number } }) {
+  const index = Number(event.detail.value)
+  const routeKey = routeToKey[selectedRoute.value]
+  if (index === 0) {
+    uploadStore.setTripAssignment({
+      departureId: '', departureTime: '', routeKey,
+      source: 'unmatched', confidence: 'unmatched',
+    })
+    return
+  }
+  const departure = tripOptions.value[index - 1]
+  if (!departure) return
+  const prediction = scheduleStore.getPredictions(departure.recordId).find((item) => item.stopSeq === boardIdx.value + 1)
+  uploadStore.setTripAssignment({
+    departureId: departure.recordId,
+    departureTime: departure.departureTime,
+    routeKey: departure.routeKey,
+    source: 'manual',
+    confidence: 'manual',
+    predictedBoardTime: prediction?.arrivalTime,
+  })
+}
+
+const tripStatusText = computed(() => tripStatusTextOf(uploadStore.tripAssignment, tripOptions.value.length))
+
+function historyBoarding(rec: Measurement): string {
+  return boardingDateTime(rec)
+}
+function historyTrip(rec: Measurement): string {
+  if (!rec.trip) return ''
+  if (rec.trip.source === 'unmatched') return '班次未匹配'
+  return `班次 ${rec.trip.departureId} · ${rec.trip.departureTime} 发车 · ${rec.trip.source === 'manual' ? '人工选择' : '自动匹配'}`
 }
 
 function handleUndo() {
@@ -240,6 +313,7 @@ function handleDelete(id: string) {
 watch(tabActive, (v) => { if (v === 1) uploadStore.loadHistory() })
 onShow(() => {
   startClock()
+  if (timingActive.value && !uploadStore.tripAssignment) inferCurrentTrip()
   if (tabActive.value === 1) uploadStore.loadHistory()
 })
 onHide(stopClock)
@@ -355,6 +429,18 @@ function formatSegs(segs: Array<{ from: string; to: string; seconds: number }>) 
           <view v-if="stopStates[idx] === 1" class="timing-btn" @tap="tapStop(idx)">计时</view>
         </view>
 
+        <view v-if="timingActive" class="trip-card">
+          <text class="trip-title">本次记录班次</text>
+          <text class="trip-status">{{ tripStatusText }}</text>
+          <text v-if="uploadStore.tripAssignment?.predictedBoardTime" class="trip-detail">
+            当前站预计 {{ uploadStore.tripAssignment.predictedBoardTime }} 可上车
+          </text>
+          <picker v-if="tripOptions.length" :range="tripOptionLabels" :value="tripPickerIndex" @change="onTripChange">
+            <view class="trip-edit">人工选择 / 更正班次</view>
+          </picker>
+          <text v-else class="trip-detail">本次将保存为未匹配样本，仍可继续计时与提交。</text>
+        </view>
+
         <view v-if="timingActive && recordedCount > 0" class="submit-area">
           <view class="submit-btn" :class="{ disabled: !canSubmit }" @tap="canSubmit && handleSubmit()">
             {{ allRecorded ? '到达终点，提交记录' : `已记录 ${recordedCount} 段，提交` }}
@@ -371,9 +457,10 @@ function formatSegs(segs: Array<{ from: string; to: string; seconds: number }>) 
       <view v-else-if="uploadStore.history.length === 0" class="hint">暂无记录</view>
       <view v-for="rec in uploadStore.history" :key="rec.id" class="history-card">
         <view class="history-header">
-          <text>{{ rec.date }} {{ boardingClock(rec) }} 上车 {{ rec.route }}</text>
+          <text>{{ historyBoarding(rec) }} 上车 {{ rec.route }}</text>
           <text class="delete-btn" @tap="handleDelete(rec.id)">撤销</text>
         </view>
+        <view v-if="historyTrip(rec)" class="history-trip">{{ historyTrip(rec) }}</view>
         <view class="history-segs">{{ formatSegs(rec.segments) }}</view>
       </view>
       <view v-if="uploadStore.history.length > 0" class="copy-btn" @tap="uploadStore.copyCalibrationText()">
@@ -448,6 +535,12 @@ function formatSegs(segs: Array<{ from: string; to: string; seconds: number }>) 
 .submit-btn.disabled { background: var(--color-text-tertiary); }
 .hint { text-align: center; font-size: 24rpx; color: var(--color-text-secondary); padding: 24rpx; }
 
+.trip-card { display: flex; flex-direction: column; gap: 10rpx; margin: 16rpx 0; padding: 18rpx 20rpx; border: 1rpx solid var(--color-border); border-radius: 12rpx; background: var(--color-primary-soft); }
+.trip-title { font-size: 24rpx; color: var(--color-text-secondary); }
+.trip-status { font-size: 26rpx; color: var(--color-primary); font-weight: 600; }
+.trip-detail { font-size: 22rpx; color: var(--color-text-secondary); }
+.trip-edit { font-size: 24rpx; color: var(--color-primary); padding-top: 6rpx; }
+.history-trip { font-size: 22rpx; color: var(--color-primary); margin-bottom: 8rpx; }
 .history-card { background: var(--color-card); border-radius: 14rpx; padding: 18rpx 22rpx; margin-bottom: 12rpx; }
 .history-header { display: flex; justify-content: space-between; align-items: center; font-size: 26rpx; font-weight: 600; margin-bottom: 8rpx; }
 .delete-btn { font-size: 22rpx; color: var(--color-danger); border: 1rpx solid var(--color-danger); border-radius: 8rpx; padding: 4rpx 14rpx; font-weight: 400; }

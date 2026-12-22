@@ -63,3 +63,20 @@ export function compareArrivalResults(
   if (ta !== tb) return ta - tb
   return (a.destMinutes ?? a.arrivalMinutes ?? 0) - (b.destMinutes ?? b.arrivalMinutes ?? 0)
 }
+
+
+export function selectBoardOption<T extends { boardMinutes: number; walkSeconds: number; boardTier?: number; walkWarning?: boolean }>(
+  options: T[],
+  nowSeconds: number,
+): (T & { boardTier: number; walkWarning: boolean }) | null {
+  let best: (T & { boardTier: number; walkWarning: boolean }) | null = null
+  for (const option of options) {
+    const tier = boardTierOf(Math.round(option.boardMinutes * 60 - nowSeconds), option.walkSeconds)
+    const candidate = { ...option, boardTier: tier, walkWarning: tier === BOARD_TIER.TOO_LATE }
+    if (!best || isBetterBoard(
+      { tier, walkSeconds: option.walkSeconds },
+      { tier: best.boardTier, walkSeconds: best.walkSeconds },
+    )) best = candidate
+  }
+  return best
+}

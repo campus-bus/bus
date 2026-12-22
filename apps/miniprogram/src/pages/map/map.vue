@@ -9,7 +9,8 @@ import { getDateType, getSecondsSinceMidnight } from '@/utils/datetime'
 import { getNow } from '@/utils/time'
 import { computeActiveBusPositions } from '@/utils/bus_position'
 import { STATION_DOT_MARKER, STATION_MARKER_META } from '@/utils/station_marker_meta'
-import { arrivalCountdown, etaClassOf } from '@/utils/countdown'
+import { arrivalCountdown, departureCountdown, visibleArrivals, etaClassOf } from '@/utils/countdown'
+import { shouldIncludeStopEvent } from '@/utils/station_group'
 import { findNearestStop, formatWalkTimePrecise, haversineDistance, WALK_SPEED_MPS } from '@/utils/geo'
 import { routeColorOf, routeLabelOf, busIconOf } from '@/constants/routes'
 import { SHARE_TITLE, SHARE_PATH } from '@/utils/share'
@@ -259,7 +260,8 @@ function updateBusPositions() {
   const dt = getDateType(now)
   const deps = scheduleStore.getDepartures(dt)
   const positions = computeActiveBusPositions(
-    deps, scheduleStore.patternByKey, scheduleStore.stations, scheduleStore.routePaths, scheduleStore.routeStops, now
+    deps, scheduleStore.patternByKey, scheduleStore.stations, scheduleStore.routePaths, scheduleStore.routeStops, now,
+    scheduleStore.getPredictions
   )
   busPositions.value = positions.filter(p => visibleRoutes.value.has(p.routeKey))
 }
@@ -385,9 +387,6 @@ const nearestStopInfo = computed(() => {
 
 const nowTick = ref(0)
 const secondsNow = computed(() => { void nowTick.value; return getSecondsSinceMidnight(getNow()) })
-/** 列表结构按分钟重建，倒计时文案仍逐秒派生（与首页同一策略） */
-const minuteBaseSec = computed(() => Math.floor(secondsNow.value / 60) * 60)
-
 function onMarkerTap(e: { detail: { markerId: number } }) {
   const id = e.detail.markerId
   const m = stationMarkers.value.find(x => x.id === id)
@@ -411,29 +410,23 @@ function closePanel() { selectedStop.value = null }
 const dateType = computed(() => { void nowTick.value; return getDateType(getNow()) })
 const stopArrivals = computed(() => {
   if (!selectedStop.value) return []
-  const base = minuteBaseSec.value
-  const preds = scheduleStore.getPredictionsForStop(selectedStop.value, dateType.value)
-  return preds
-    // 只过滤 isDepartureStop（本站就是发车站）：用户点地图上的站点，
-    // 想知道的是「哪些车会经过这里」，回程到站（isReturnStop）同样是有效信息。
-    // 首页不同——首页是「我现在能不能上车」，回程到站与「即将发车」重复且不能上车，
-    // 那里必须两个都过滤。这是有意为之的差异，不是漏写条件。
-    .filter(p => !p.isDepartureStop)
+  const candidates = scheduleStore.getPredictionsForStop(selectedStop.value, dateType.value)
+    .filter(p => shouldIncludeStopEvent(p, 'map'))
     .map(p => {
-      const delta = Math.round(p.arrivalMinutes * 60 - base)
+      const delta = Math.round(p.arrivalMinutes * 60 - secondsNow.value)
       if (delta < -300 || delta > 3600) return null
       const departure = scheduleStore.departureById.get(p.departureId)
       if (!departure) return null
       return { pred: p, departure, arrivalMinutes: p.arrivalMinutes }
     })
     .filter((x): x is NonNullable<typeof x> => x !== null)
-    .sort((a, b) => a.arrivalMinutes - b.arrivalMinutes)
-    .slice(0, 6)
+  return visibleArrivals(candidates, secondsNow.value, 6)
 })
 
 /** 面板内逐秒倒计时（只重算文案，不重建列表） */
-function stopEta(item: { arrivalMinutes: number }) {
-  return arrivalCountdown(Math.round(item.arrivalMinutes * 60 - secondsNow.value))
+function stopEta(item: { pred: { isDepartureStop: boolean }; arrivalMinutes: number }) {
+  const seconds = Math.round(item.arrivalMinutes * 60 - secondsNow.value)
+  return item.pred.isDepartureStop ? departureCountdown(seconds) : arrivalCountdown(seconds)
 }
 
 // 图层：卫星影像 / 标准街道图（微信 map 原生支持），默认卫星
@@ -578,9 +571,9 @@ function onRegionChange(e: {
             <view class="panel-info">
               <text class="panel-time">{{ item.pred.arrivalTime }}</text>
               <text :class="etaClassOf(stopEta(item).status)">{{ stopEta(item).label }}</text>
-              <!-- 回程到站（本班车回到起点）保留显示，但必须说清不能在此上车，
-                   否则用户看到「还有 3 分钟到站」会以为可以坐 -->
-              <text v-if="item.pred.isReturnStop" class="return-tag">本班终点 · 不能在此上车</text>
+              <text v-if="item.pred.isDepartureStop" class="departure-tag">本站发车 · 可上车</text>
+              <!-- 回程到站是有效信息，但不能作为本班上车站 -->
+              <text v-else-if="item.pred.isReturnStop" class="return-tag">本班终点 · 不能在此上车</text>
               <view class="panel-note">
                 <text class="panel-note-text">{{ item.departure.departureTime }} 发车 ·</text>
                 <text :class="item.departure.departureMinutes * 60 <= secondsNow ? 'departed' : 'not-departed'">
@@ -658,8 +651,9 @@ function onRegionChange(e: {
 /* 面板宽度有限，倒计时字号收到 24rpx 并允许省略 */
 .panel-info .eta { font-size: 24rpx; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 /* 回程到站（本班终点）标识：面板右对齐，所以自己也靠右 */
-.return-tag {
-  font-size: 19rpx; color: var(--color-warning-text); background: var(--color-warning-soft);
-  border-radius: 6rpx; padding: 2rpx 10rpx; white-space: nowrap;
+.return-tag, .departure-tag {
+  font-size: 19rpx; border-radius: 6rpx; padding: 2rpx 10rpx; white-space: nowrap;
 }
+.return-tag { color: var(--color-warning-text); background: var(--color-warning-soft); }
+.departure-tag { color: #047857; background: #D1FAE5; }
 </style>

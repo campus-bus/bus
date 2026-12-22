@@ -12,8 +12,9 @@ import { getDateLabel } from '@/utils/holidays'
 import { getNow } from '@/utils/time'
 import { findNearestStop, findNearestStops, formatWalkTime, WALK_SPEED_MPS } from '@/utils/geo'
 import { arrivalCountdown, departureCountdown } from '@/utils/countdown'
-import { toGroup, groupMembers, findBestRide } from '@/utils/station_group'
-import { boardTierOf, isBetterBoard, compareArrivalResults, BOARD_TIER } from '@/utils/ride_rank'
+import { toGroup, groupMembers, findBestRide, shouldIncludeStopEvent } from '@/utils/station_group'
+import { boardTierOf, selectBoardOption, compareArrivalResults, BOARD_TIER } from '@/utils/ride_rank'
+import { stopEventKey, destinationHighlightSeq } from '@/utils/stop_seq'
 import { SHARE_TITLE, SHARE_PATH } from '@/utils/share'
 import ArrivalCard from '@/components/ArrivalCard.vue'
 import BusStopTimeline from '@/components/BusStopTimeline.vue'
@@ -67,7 +68,11 @@ interface ArrivalItem {
    * 0 = 走得到且车还没来；1 = 车还没来但走过去来不及；2 = 车已过站
    */
   boardTier?: number
+  walkSeconds?: number
+  boardOptions?: BoardOptionItem[]
 }
+
+type BoardOptionItem = ArrivalItem & { boardMinutes: number; walkSeconds: number }
 
 const scheduleStore = useScheduleStore()
 const locationStore = useLocationStore()
@@ -207,8 +212,8 @@ const nearbySections = computed(() => {
     const preds = scheduleStore.getPredictionsForStop(c.station.name, dateType.value)
     const arrivals: ArrivalItem[] = []
     for (const p of preds) {
-      // 环线首尾同站的回程到站与「即将发车」重复，且用户不能在此上车
-      if (p.isDepartureStop || p.isReturnStop) continue
+      // 默认附近视图只展示中途到站，避免与首发/回程终点重复
+      if (!shouldIncludeStopEvent(p, 'nearby')) continue
       const dep = scheduleStore.departureById.get(p.departureId)
       if (!dep) continue
       const secondsUntil = Math.round(p.arrivalMinutes * 60 - base)
@@ -248,7 +253,7 @@ const destArrivals = computed<ArrivalItem[]>(() => {
         if (dep.dateType !== dateType.value) continue
         for (const p of predsOf(dep.recordId)) {
           if (!destMembers.includes(p.stopName)) continue
-          if (p.isDepartureStop || p.isReturnStop) continue
+          if (!shouldIncludeStopEvent(p, 'selected')) continue
           const secondsUntil = Math.round(p.arrivalMinutes * 60 - base)
           if (secondsUntil < KEEP_PASSED_SEC || secondsUntil > LOOKAHEAD_SEC) continue
           results.push({
@@ -257,6 +262,8 @@ const destArrivals = computed<ArrivalItem[]>(() => {
             arrivalMinutes: p.arrivalMinutes,
             destStop: p.stopName,
             destSeq: p.stopSeq,
+            isOriginDeparture: p.isDepartureStop,
+            boardSeq: p.isDepartureStop ? p.stopSeq : undefined,
           })
         }
       }
@@ -275,8 +282,8 @@ const destArrivals = computed<ArrivalItem[]>(() => {
       const fb = findNearestStop(locationStore.userLat!, locationStore.userLng!, scheduleStore.stations)
       if (fb) candidates = [fb]
     }
-    /** 同一班次去同一目的地，到站时刻相同 → 只比「上不上得去」和「走多远」 */
-    const bestByDep = new Map<string, { item: ArrivalItem; tier: number; walkSeconds: number }>()
+    // 分钟级只收敛候选集合；档位、警示和最优上车站由真实秒数重新派生
+    const optionsByDep = new Map<string, BoardOptionItem[]>()
     for (const c of candidates) {
       const candidateStop = c.station.name
       if (destMembers.includes(candidateStop)) continue
@@ -288,40 +295,39 @@ const destArrivals = computed<ArrivalItem[]>(() => {
         const secBoard = Math.round(best.origin.arrivalMinutes * 60 - base)
         const secDest = Math.round(best.dest.arrivalMinutes * 60 - base)
         if (secDest > LOOKAHEAD_SEC || secBoard < KEEP_PASSED_SEC) continue
-        const isOriginDeparture = best.origin.isDepartureStop ?? false
-        // 档位规则见 utils/ride_rank.ts（与数据回归测试共用同一份实现）
         const tier = boardTierOf(secBoard, walkSeconds)
-        const prev = bestByDep.get(dep.recordId)
-        if (prev && !isBetterBoard({ tier, walkSeconds }, prev)) continue
-        bestByDep.set(dep.recordId, {
-          tier,
+        const option: BoardOptionItem = {
+          departure: dep,
+          candidateStop,
+          walkLabel: formatWalkTime(walkSeconds),
           walkSeconds,
-          item: {
-            departure: dep,
-            candidateStop,
-            walkLabel: formatWalkTime(walkSeconds),
-            walkWarning: tier === BOARD_TIER.TOO_LATE,
-            isOriginDeparture,
-            boardTime: best.origin.arrivalTime,
-            boardMinutes: best.origin.arrivalMinutes,
-            boardSeq: best.origin.stopSeq,
-            destStop: best.dest.stopName,
-            destTime: best.dest.arrivalTime,
-            destMinutes: best.dest.arrivalMinutes,
-            destSeq: best.dest.stopSeq,
-            boardTier: tier,
-          },
-        })
+          walkWarning: tier === BOARD_TIER.TOO_LATE,
+          isOriginDeparture: best.origin.isDepartureStop ?? false,
+          boardTime: best.origin.arrivalTime,
+          boardMinutes: best.origin.arrivalMinutes,
+          boardSeq: best.origin.stopSeq,
+          destStop: best.dest.stopName,
+          destTime: best.dest.arrivalTime,
+          destMinutes: best.dest.arrivalMinutes,
+          destSeq: best.dest.stopSeq,
+          boardTier: tier,
+        }
+        const list = optionsByDep.get(dep.recordId) || []
+        list.push(option)
+        optionsByDep.set(dep.recordId, list)
       }
     }
-    results.push(...[...bestByDep.values()].map(x => x.item))
+    for (const options of optionsByDep.values()) {
+      const selected = selectBoardOption(options, base)
+      if (selected) results.push({ ...selected, boardOptions: options })
+    }
   } else {
     // 未定位，或定位显示已离开校园：只报目的地站的到站时间，不做「走过去赶车」规划
     for (const dep of scheduleStore.departures) {
       if (dep.dateType !== dateType.value) continue
       for (const p of predsOf(dep.recordId)) {
         if (!destMembers.includes(p.stopName)) continue
-        if (p.isDepartureStop || p.isReturnStop) continue
+        if (!shouldIncludeStopEvent(p, 'selected')) continue
         const secondsUntil = Math.round(p.arrivalMinutes * 60 - base)
         if (secondsUntil < KEEP_PASSED_SEC || secondsUntil > LOOKAHEAD_SEC) continue
         results.push({
@@ -330,6 +336,8 @@ const destArrivals = computed<ArrivalItem[]>(() => {
           arrivalMinutes: p.arrivalMinutes,
           destStop: p.stopName,
           destSeq: p.stopSeq,
+          isOriginDeparture: p.isDepartureStop,
+          boardSeq: p.isDepartureStop ? p.stopSeq : undefined,
         })
       }
     }
@@ -356,8 +364,9 @@ const departingSoon = computed(() => {
 const noServiceToday = computed(() => scheduleStore.getDepartures(dateType.value).length === 0)
 
 // ─── 倒计时（逐秒派生，不改动列表结构） ───
-function arrivalEta(item: { arrivalMinutes?: number }) {
-  return arrivalCountdown(Math.round((item.arrivalMinutes ?? 0) * 60 - secondsNow.value))
+function arrivalEta(item: { arrivalMinutes?: number; isOriginDeparture?: boolean }) {
+  const seconds = Math.round((item.arrivalMinutes ?? 0) * 60 - secondsNow.value)
+  return item.isOriginDeparture ? departureCountdown(seconds) : arrivalCountdown(seconds)
 }
 function boardEta(item: { boardMinutes?: number; isOriginDeparture?: boolean }) {
   const seconds = Math.round((item.boardMinutes ?? 0) * 60 - secondsNow.value)
@@ -399,11 +408,15 @@ const visibleNearby = computed(() => {
     .filter(section => section.arrivals.length > 0)
 })
 const visibleDest = computed(() => {
-  void secondsNow.value
-  return destArrivals.value.filter(item => {
-    const ride = rideOf(item)
-    return ride ? !!ride.boardLabel : !!arrivalEta(item).label
-  })
+  const refreshed = destArrivals.value.map(item => item.boardOptions
+    ? selectBoardOption(item.boardOptions, secondsNow.value) ?? item
+    : item)
+  return refreshed
+    .filter(item => {
+      const ride = rideOf(item)
+      return ride ? !!ride.boardLabel : !!arrivalEta(item).label
+    })
+    .sort(compareArrivalResults)
 })
 const visibleDeparting = computed(() => {
   void secondsNow.value
@@ -445,7 +458,9 @@ function onViewOnMap(departureId: string, routeKey: string) {
 function nearbyCardKey(stopName: string, recordId: string, stopSeq: number) {
   return `nb-${stopName}-${recordId}-${stopSeq}`
 }
-function destCardKey(recordId: string) { return `dest-${recordId}` }
+function destCardKey(item: ArrivalItem) {
+  return `dest-${stopEventKey(item.departure.recordId, item.boardSeq, item.destSeq)}`
+}
 function departingCardKey(recordId: string) { return `dep-${recordId}` }
 </script>
 
@@ -551,25 +566,25 @@ function departingCardKey(recordId: string) { return `dep-${recordId}` }
       <view v-if="visibleDest.length === 0" class="empty">当前时段暂无经过此站的车次</view>
       <view
         v-for="item in (showAllArrivals ? visibleDest : visibleDest.slice(0, 5))"
-        :key="item.departure.recordId"
+        :key="destCardKey(item)"
       >
           <ArrivalCard
             :departure="item.departure"
-            :expanded="expandedCards.has(destCardKey(item.departure.recordId))"
+            :expanded="expandedCards.has(destCardKey(item))"
             :time="item.arrivalTime"
             :label="arrivalEta(item).label"
             :status="arrivalEta(item).status"
             :ride="rideOf(item)"
-            @toggle="toggleCard(destCardKey(item.departure.recordId))"
+            @toggle="toggleCard(destCardKey(item))"
           >
             <template #detail>
             <BusStopTimeline
               :departure-id="item.departure.recordId"
               :route-key="item.departure.routeKey"
-              :highlight-stop="item.destStop || selectedStop || ''"
-              :highlight-origin="item.candidateStop || ''"
-              :highlight-dest-seq="item.destSeq"
-              :highlight-origin-seq="item.boardSeq"
+              :highlight-stop="(item.candidateStop || !item.isOriginDeparture) ? (item.destStop || selectedStop || '') : ''"
+              :highlight-origin="item.candidateStop || (item.isOriginDeparture ? (item.destStop || selectedStop || '') : '')"
+              :highlight-dest-seq="destinationHighlightSeq(item)"
+              :highlight-origin-seq="item.boardSeq || (item.isOriginDeparture ? item.destSeq : 0)"
               @view-on-map="onViewOnMap"
             />
           </template>

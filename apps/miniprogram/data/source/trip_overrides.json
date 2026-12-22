@@ -1,0 +1,27 @@
+[
+  {
+    "departureId": "S0128",
+    "routeKey": "JB2_NORMAL",
+    "segments": [
+      { "stopSeq": 2, "seconds": 98 },
+      { "stopSeq": 3, "seconds": 58 },
+      { "stopSeq": 4, "seconds": 76 },
+      { "stopSeq": 5, "seconds": 50 },
+      { "stopSeq": 6, "seconds": 61 },
+      { "stopSeq": 7, "seconds": 121 },
+      { "stopSeq": 8, "seconds": 43 },
+      { "stopSeq": 9, "seconds": 50 },
+      { "stopSeq": 10, "seconds": 144 },
+      { "stopSeq": 11, "seconds": 59 },
+      { "stopSeq": 12, "seconds": 50 },
+      { "stopSeq": 13, "seconds": 74 },
+      { "stopSeq": 14, "seconds": 58 },
+      { "stopSeq": 15, "seconds": 55 },
+      { "stopSeq": 16, "seconds": 64 },
+      { "stopSeq": 17, "seconds": 163 }
+    ],
+    "reason": "用户实际使用反馈：工作日16:45班次返程高培楼通常在16:58–16:59到达；按当前路线段耗时比例临时校准，后续以分段实测替换",
+    "source": "manual_observation",
+    "confidence": "manual"
+  }
+]

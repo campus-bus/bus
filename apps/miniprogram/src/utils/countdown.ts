@@ -55,10 +55,10 @@ export function arrivalCountdown(secondsUntil: number): CountdownItem {
     return { secondsUntil, label: '', status: 'passed' }  // 已过站超5分钟，移除
   }
   if (secondsUntil <= 15 && secondsUntil >= 0) {
-    return { secondsUntil, label: '已到站', status: 'arrived' }
+    return { secondsUntil, label: '预计即将到站', status: 'arrived' }
   }
   if (secondsUntil < 0) {
-    return { secondsUntil, label: '已过站', status: 'passed' }
+    return { secondsUntil, label: '预计已过站', status: 'passed' }
   }
 
   const snapped = snapTo1(secondsUntil)
@@ -80,10 +80,10 @@ export function departureCountdown(secondsUntil: number): CountdownItem {
     return { secondsUntil, label: '', status: 'passed' }  // 已发车超5分钟，移除
   }
   if (secondsUntil < 0) {
-    return { secondsUntil, label: '已发车', status: 'passed' }  // 发车后 15s~1min
+    return { secondsUntil, label: '预计已发车', status: 'passed' }
   }
   if (secondsUntil <= 15) {
-    return { secondsUntil, label: '发车中', status: 'arrived' }  // 0~15秒
+    return { secondsUntil, label: '预计即将发车', status: 'arrived' }
   }
 
   const snapped = snapTo1(secondsUntil)
@@ -94,4 +94,16 @@ export function departureCountdown(secondsUntil: number): CountdownItem {
   else if (snapped < 300) status = 'warning'
 
   return { secondsUntil, label, status }
+}
+
+
+export function visibleArrivals<T extends { arrivalMinutes: number }>(
+  items: T[],
+  nowSeconds: number,
+  limit = 6,
+): T[] {
+  return [...items]
+    .sort((a, b) => a.arrivalMinutes - b.arrivalMinutes)
+    .filter((item) => arrivalCountdown(Math.round(item.arrivalMinutes * 60 - nowSeconds)).label)
+    .slice(0, limit)
 }

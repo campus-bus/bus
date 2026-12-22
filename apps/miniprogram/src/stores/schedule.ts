@@ -9,7 +9,7 @@ import type {
   DateType,
 } from '@/types'
 
-// 数据以 import 方式同步加载（由 scripts/sync_miniprogram_data.js 从 public/data 同步生成）
+// 数据以 import 方式同步加载（由 scripts/sync_miniprogram_data.js 从工程内 data/source 同步生成）
 import departuresJson from '@/data/departures.json'
 import routeParamsJson from '@/data/route_params.json'
 import stationsJson from '@/data/stations.json'

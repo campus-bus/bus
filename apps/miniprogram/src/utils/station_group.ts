@@ -62,3 +62,15 @@ export function findBestRide<T extends { stopName: string; stopSeq: number; arri
   }
   return best
 }
+
+
+export type StopEventContext = 'nearby' | 'selected' | 'map'
+
+export function shouldIncludeStopEvent(
+  stop: { isDepartureStop: boolean; isReturnStop: boolean },
+  context: StopEventContext,
+): boolean {
+  if (context === 'map') return true
+  if (stop.isReturnStop) return false
+  return context === 'selected' || !stop.isDepartureStop
+}

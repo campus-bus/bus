@@ -1,59 +1,46 @@
-# 环线坐车 - 校园环线时刻表助手
+# 环线坐车
 
-校园环线公交车时刻表查询与到站预测 PWA 应用，服务于校园师生。
+校园环线班车时刻查询、到站预测、行程规划与线路可视化项目。当前唯一活跃产品是已经投入使用的**微信小程序**。
 
-## 功能特性
+## 当前工程
 
-- **首页推荐**：GPS 定位展示附近站点到站车次，目的地搜索含步行时间与多起点推荐
-- **行程规划**：输入出发站、到达站和到达期限，查询可乘坐的车次
-- **总时刻表**：按线路/班次/时间查看全部发车记录
-- **地图可视化**：静态卫星底图 + SVG 路线叠加，实时公交车位置推算（零地图 API 调用）
-- **手动记录**：乘车时手动计时记录站间耗时，数据上传至 Supabase 用于校准预测
-- **历史记录**：查看和撤销已提交的乘车记录
-- **PWA 离线**：支持添加到手机桌面，离线查看时刻表
-
-## 技术栈
-
-- **框架**：Vue 3 + TypeScript + Vite
-- **状态管理**：Pinia
-- **UI 组件**：Vant 4
-- **地图**：静态卫星底图（ESRI World Imagery）+ SVG 叠加层
-- **数据库**：Supabase
-- **部署**：GitHub Pages（`docs/` 目录）
-
-## 项目结构
-
-```
-src/            前端源码
-public/         运行时静态资源（JSON 数据、图标）
-scripts/        数据处理脚本（archive/ 为一次性历史脚本）
-data/           数据资料（Excel、站点坐标 txt、原始图片、备份）
-documentation/  开发文档（制作日志、路段预估方法）
-docs/           GitHub Pages 部署产物
-```
-
-各文件夹内含 `README.md` 说明职责。开发细节见 `CLAUDE.md`。
-
-## 开发
+小程序位于 [`apps/miniprogram/`](apps/miniprogram/)，可独立安装、构建、调试、维护数据和发布。
 
 ```bash
-npm install
-npm run dev        # 本地开发（HTTPS，桌面定位需接受自签名证书）
-npm run build      # 构建到 dist/
-npm run deploy     # 构建并复制到 docs/，commit + push master 即完成部署
+cd apps/miniprogram
+npm ci --registry=https://registry.npmmirror.com --legacy-peer-deps
+npm run dev:mp-weixin
 ```
 
-## 线路说明
+用微信开发者工具直接导入 `apps/miniprogram/`。完整说明见 [`apps/miniprogram/README.md`](apps/miniprogram/README.md)，数据维护见 [`apps/miniprogram/docs/DATA_MAINTENANCE.md`](apps/miniprogram/docs/DATA_MAINTENANCE.md)。
 
-| 线路 | 运行日期 | 发车点 |
-|------|----------|--------|
-| 环线1路 | 仅工作日 | 研究生宿舍楼 |
-| 就餐专线 | 仅工作日（就餐时段） | 高超楼 |
-| 接驳1路（顺时针） | 时刻表待录入 | 研究生宿舍楼 |
-| 接驳2路（逆时针） | 时刻表待录入 | 研究生宿舍楼 |
+当前版本为 v1.0.4，包含 169 趟发车、2607 条到站预测和 18 个物理站点。
 
-> 2026-10-18 起：原环线2路、环线3路合并为接驳环线（接驳1路顺时针 / 接驳2路逆时针，同一环线双向运行），接驳线路时刻表待运营方确认后上线。
+## 冻结资源库
 
-## 数据说明
+[`reference/`](reference/) 只供历史查阅与恢复参考：
 
-到站时间根据路线站间秒数（基于用户实测校准）和发车时刻估算，实际时间可能受上下客、道路情况和车辆调度影响。数据变更记录见 `CHANGELOG.md`。
+- `reference/h5-pwa/`：已下线的旧 H5 源码、配置、最后部署快照和迁移页。
+- `reference/historical-data/`：Excel、原始照片、旧坐标、历史测量备份和制作资料。
+
+冻结区不参与小程序构建、测试、上传或数据同步。当前与历史数据的边界以各目录 README 为准。
+
+## 审查与交付
+
+在小程序工程内执行：
+
+```bash
+npm run review:pack
+npm run review:markdown
+```
+
+输出位于 `apps/miniprogram/review/`：完整脱敏源码 ZIP 与供外部模型分析的单文件 Markdown。
+
+## 设计与实施记录
+
+- `apps/miniprogram/docs/superpowers/specs/2026-12-19-miniprogram-standalone-cleanup-design.md`
+- `apps/miniprogram/docs/superpowers/plans/2026-12-19-miniprogram-standalone-cleanup.md`
+- `apps/miniprogram/docs/superpowers/specs/2026-12-19-calibration-time-and-trip-design.md`
+- `apps/miniprogram/docs/superpowers/plans/2026-12-19-calibration-time-and-trip.md`
+- `apps/miniprogram/docs/superpowers/specs/2026-12-19-calibration-integrity-fixes-design.md`
+- `apps/miniprogram/docs/superpowers/plans/2026-12-19-calibration-integrity-fixes.md`

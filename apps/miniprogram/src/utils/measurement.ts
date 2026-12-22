@@ -10,6 +10,8 @@
  * 由 `scripts/test_core_logic.mjs` 直接测真实实现。
  */
 
+import type { TripAssignment } from './trip_inference'
+
 export interface SegmentSlice {
   from: string
   to: string
@@ -21,11 +23,16 @@ export interface SegmentSlice {
 
 /** 记录的最小切片：只保留格式化用得到的字段，便于测试构造 */
 export interface MeasurementSlice {
+  id?: string
   date: string
   route: string
   routeKey?: string
   /** 实际上车时刻 HH:MM（提交时由 boardingTime 写入）。旧记录可能为空 */
   depart_time?: string
+  /** 带秒的实际上车时间；旧记录可能为空 */
+  boarding_at?: string
+  data_version?: string
+  trip?: TripAssignment
   /** 提交时刻（毫秒时间戳） */
   created_at: number
   segments: SegmentSlice[]
@@ -37,18 +44,19 @@ export function clockOf(ts: number): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
-/**
- * 记录的上车时刻
- *
- * 优先用保存的上车时间 `depart_time`；旧记录没有该字段时回退到提交时刻，
- * 并在文本里保持可读（不做假数据补齐）。
- */
+/** 只返回有依据的实际上车时刻；created_at 是提交时刻，不能用来补齐旧记录。 */
 export function boardingClock(rec: MeasurementSlice): string {
   const t = (rec.depart_time || '').trim()
   // 兼容 "7:30" / "07:30" / "07:30:00" 三种历史写法，统一成 HH:MM
   const m = /^(\d{1,2}):(\d{2})/.exec(t)
   if (m) return `${m[1].padStart(2, '0')}:${m[2]}`
-  return clockOf(rec.created_at)
+  return ''
+}
+
+export function boardingDateTime(rec: MeasurementSlice): string {
+  if (rec.boarding_at) return rec.boarding_at
+  const time = boardingClock(rec)
+  return time ? `${rec.date} ${time}` : `${rec.date} 上车时刻未知`
 }
 
 /**
@@ -59,13 +67,32 @@ export function boardingClock(rec: MeasurementSlice): string {
 export function calibrationRows(records: MeasurementSlice[]): string[] {
   const rows: string[] = []
   for (const rec of records) {
-    const hhmm = boardingClock(rec)
+    const boarding = boardingDateTime(rec)
     const routeLabel = rec.routeKey ? `${rec.route}(${rec.routeKey})` : rec.route
-    for (const seg of rec.segments) {
+    const trip = rec.trip?.departureId
+      ? ` 班次${rec.trip.departureId}/${rec.trip.departureTime}/${rec.trip.source}/${rec.trip.confidence}`
+      : rec.trip?.source === 'unmatched' ? ' 班次未匹配' : ''
+    const version = rec.data_version ? ` 数据${rec.data_version}` : ''
+    for (const [index, seg] of rec.segments.entries()) {
+      const sample = rec.id ? ` 样本${rec.id}:${index + 1}` : ''
       const from = seg.fromSeq ? `${seg.from}#${seg.fromSeq}` : seg.from
       const to = seg.toSeq ? `${seg.to}#${seg.toSeq}` : seg.to
-      rows.push(`${rec.date} ${hhmm} ${routeLabel} ${from}→${to} ${seg.seconds}s`)
+      rows.push(`${boarding}${sample}${trip}${version} ${routeLabel} ${from}→${to} ${seg.seconds}s`)
     }
   }
   return rows
+}
+
+
+export function measurementDate(boardingMs: number): string {
+  const d = new Date(boardingMs)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+
+export function localDateTimeOf(ts: number): string {
+  const d = new Date(ts)
+  const time = [d.getHours(), d.getMinutes(), d.getSeconds()]
+    .map((value) => String(value).padStart(2, '0')).join(':')
+  return `${measurementDate(ts)} ${time}`
 }
